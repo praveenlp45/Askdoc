@@ -31,9 +31,10 @@ class QdrantStore:
         self.path = path or settings.QDRANT_PATH
 
         # Initialize Qdrant Client
-        if self.url:
-            logger.info("connecting_to_remote_qdrant", url=self.url)
-            self.client = QdrantClient(url=self.url, api_key=self.api_key)
+        clean_url = self.url.strip() if self.url else ""
+        if clean_url and clean_url.lower() not in ["none", "null", ""]:
+            logger.info("connecting_to_remote_qdrant", url=clean_url)
+            self.client = QdrantClient(url=clean_url, api_key=self.api_key)
         elif self.path:
             os.makedirs(self.path, exist_ok=True)
             logger.info("connecting_to_local_disk_qdrant", path=self.path)

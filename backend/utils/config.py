@@ -54,12 +54,18 @@ class Settings(BaseSettings):
     def clean_gemini_api_key(self) -> str:
         return self.GEMINI_API_KEY.strip("\"' \t\r\n") if self.GEMINI_API_KEY else ""
 
+    @property
+    def is_remote_qdrant(self) -> bool:
+        if not self.QDRANT_URL:
+            return False
+        return self.QDRANT_URL.strip().lower() not in ["none", "null", ""]
+
     def ensure_storage_directories(self) -> None:
         """Ensures directories for SQLite database and local Qdrant storage exist."""
         db_dir = os.path.dirname(os.path.abspath(self.SQLITE_DB_PATH))
         if db_dir:
             os.makedirs(db_dir, exist_ok=True)
-        if not self.QDRANT_URL and self.QDRANT_PATH:
+        if not self.is_remote_qdrant and self.QDRANT_PATH:
             os.makedirs(os.path.abspath(self.QDRANT_PATH), exist_ok=True)
 
 
