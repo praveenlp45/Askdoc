@@ -12,6 +12,7 @@ from backend.schemas.chat import (
     ChatResponse,
     Citation,
 )
+from backend.utils.config import settings
 from backend.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -72,8 +73,8 @@ class RAGChatService:
         initial_state = {
             "query": request.query,
             "history": [{"role": m.role.value, "content": m.content} for m in request.history],
-            "top_k": request.top_k,
-            "alpha": request.alpha,
+            "top_k": request.top_k or settings.DEFAULT_TOP_K or 5,
+            "alpha": request.alpha if request.alpha is not None else settings.HYBRID_ALPHA,
             "filter_doc_ids": request.filter_doc_ids,
             "hybrid_reasoning": is_hybrid_reasoning,
         }

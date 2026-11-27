@@ -2,6 +2,7 @@ import time
 from typing import Any, Dict, List, Literal, Optional
 from langgraph.graph import END, StateGraph
 from google import genai
+from google.genai import types
 from backend.agents.state import AgentState
 from backend.embeddings.gemini import GeminiEmbeddingService
 from backend.retrieval.bm25 import BM25Index
@@ -36,9 +37,9 @@ class AgenticRAGWorkflow:
         self.reranker = Reranker()
 
         self._genai_client: Optional[genai.Client] = None
-        if settings.GEMINI_API_KEY:
+        if settings.clean_gemini_api_key:
             self._genai_client = genai.Client(
-                api_key=settings.GEMINI_API_KEY,
+                api_key=settings.clean_gemini_api_key,
                 http_options={"headers": {"User-Agent": "aistudio-build"}}
             )
 
@@ -47,10 +48,10 @@ class AgenticRAGWorkflow:
     @property
     def genai_client(self) -> genai.Client:
         if not self._genai_client:
-            if not settings.GEMINI_API_KEY:
+            if not settings.clean_gemini_api_key:
                 raise ValueError("GEMINI_API_KEY is not configured.")
             self._genai_client = genai.Client(
-                api_key=settings.GEMINI_API_KEY,
+                api_key=settings.clean_gemini_api_key,
                 http_options={"headers": {"User-Agent": "aistudio-build"}}
             )
         return self._genai_client
@@ -158,7 +159,7 @@ class AgenticRAGWorkflow:
     async def retriever_node(self, state: AgentState) -> Dict[str, Any]:
         start = time.perf_counter()
         query = state["rewritten_query"]
-        top_k = state.get("top_k", 8)
+        top_k = state.get("top_k") or settings.DEFAULT_TOP_K or 5
         filter_doc_ids = state.get("filter_doc_ids")
 
         # 1. Dense Vector Search via Qdrant
@@ -200,10 +201,10 @@ class AgenticRAGWorkflow:
     # --- Node 4: Hybrid Search ---
     async def hybrid_search_node(self, state: AgentState) -> Dict[str, Any]:
         start = time.perf_counter()
-        dense = state.get("dense_results", [])
-        sparse = state.get("sparse_results", [])
-        alpha = state.get("alpha", 0.5)
-        top_k = state.get("top_k", 6)
+        dense = state.get("dense_results") or []
+        sparse = state.get("sparse_results") or []
+        alpha = state.get("alpha") if state.get("alpha") is not None else settings.HYBRID_ALPHA
+        top_k = state.get("top_k") or settings.DEFAULT_TOP_K or 5
 
         fused = self.hybrid_retriever.fuse(
             dense_results=dense,
@@ -228,8 +229,8 @@ class AgenticRAGWorkflow:
     async def reranker_node(self, state: AgentState) -> Dict[str, Any]:
         start = time.perf_counter()
         query = state["query"]
-        candidates = state.get("retrieved_chunks", [])
-        top_k = state.get("top_k", 5)
+        candidates = state.get("retrieved_chunks") or []
+        top_k = state.get("top_k") or settings.DEFAULT_TOP_K or 5
 
         reranked = self.reranker.rerank(query=query, chunks=candidates, top_k=top_k)
 
@@ -322,58 +323,15 @@ class AgenticRAGWorkflow:
                 )
             )
 
-        if not is_sufficient and not chunks:
-            if settings.NVIDIA_API_KEY:
-                try:
-                    import json
-                    import urllib.request
-                    req = urllib.request.Request(
-                        "https://integrate.api.nvidia.com/v1/chat/completions",
-                        headers={
-                            "Authorization": f"Bearer {settings.NVIDIA_API_KEY}",
-                            "Content-Type": "application/json",
-                        },
-                        data=json.dumps({
-                            "model": settings.NVIDIA_MODEL,
-                            "messages": [
-                                {
-                                    "role": "system",
-                                    "content": "You are Synthetix Intelligence, an expert AI assistant powered by NVIDIA AI. Answer this question clearly, comprehensively, and accurately.",
-                                },
-                                {"role": "user", "content": query},
-                            ],
-                            "max_tokens": 1500,
-                        }).encode("utf-8"),
-                    )
-                    with urllib.request.urlopen(req, timeout=30) as resp:
-                        res_data = json.loads(resp.read().decode("utf-8"))
-                        choice = res_data.get("choices", [{}])[0].get("message", {})
-                        nv_text = choice.get("content") or choice.get("reasoning_content")
-                        if nv_text:
-                            step = AgentStep(
-                                node=AgentNodeName.ANSWER_GENERATOR,
-                                status="completed",
-                                summary=f"Answered daily/general question via NVIDIA AI ({settings.NVIDIA_MODEL})",
-                                duration_ms=round((time.perf_counter() - start) * 1000, 2),
-                                details={"provider": "nvidia", "model": settings.NVIDIA_MODEL},
-                            )
-                            return {
-                                "answer": nv_text.strip(),
-                                "citations": [],
-                                "agent_steps": state["agent_steps"] + [step],
-                            }
-                except Exception as e:
-                    logger.warning("nvidia_daily_qa_failed", error=str(e))
-
+        if not chunks:
             answer = (
-                "I am unable to find sufficient context in the indexed knowledge base to accurately answer your question. "
-                "To maintain factual precision and prevent hallucination, I recommend uploading relevant PDF/DOCX documents, "
-                "or ingesting the target website or GitHub repository."
+                "I am unable to find sufficient context in the uploaded documents to answer your question. "
+                "Please make sure you have uploaded the relevant PDF or document, or ask a question directly related to the uploaded content."
             )
             step = AgentStep(
                 node=AgentNodeName.ANSWER_GENERATOR,
                 status="completed",
-                summary="Refused unsupported query to prevent hallucination",
+                summary="No matching document chunks found in knowledge base",
                 duration_ms=round((time.perf_counter() - start) * 1000, 2),
                 details={"refusal": True},
             )
@@ -383,7 +341,7 @@ class AgenticRAGWorkflow:
                 "agent_steps": state["agent_steps"] + [step],
             }
 
-        # Format context for Gemini
+        # Format context for Gemini with clear source & page headers
         context_blocks = []
         for idx, c in enumerate(chunks, 1):
             source_tag = f"Source {idx}: [{c.doc_name}"
@@ -394,33 +352,48 @@ class AgenticRAGWorkflow:
 
         context_str = "\n".join(context_blocks)
         system_instruction = (
-            "You are Synthetix Intelligence, an advanced enterprise Agentic RAG assistant. "
-            "Your mission is to provide accurate, comprehensive, and factual answers strictly based on the provided context. "
-            "Follow these rules:\n"
-            "1. Ground every factual assertion in the provided Source snippets.\n"
-            "2. Cite sources in your text using [Source X] format.\n"
-            "3. If a question is partially answered, explicitly state what is known and what is missing.\n"
-            "4. Never invent details, URLs, or code not present in the sources.\n"
-            "5. Structure complex explanations with clear headers, bullet points, and code blocks."
+            "You are AskDoc AI, an expert document intelligence and RAG assistant.\n"
+            "Your task is to provide accurate, comprehensive, and factual answers strictly based on the provided document context.\n\n"
+            "Guidelines:\n"
+            "1. Ground every factual assertion directly in the provided Source snippets.\n"
+            "2. Cite sources in your text using [Source X] format (e.g., [Source 1, Page 2]).\n"
+            "3. If the question cannot be answered from the provided context, state clearly: 'This information is not found in the uploaded document(s).' Do NOT invent facts or external citations.\n"
+            "4. Structure answers with clean, bold headings, readable paragraphs, bullet points, and tables where appropriate.\n"
+            "5. Bold important technical terms, numbers, and key takeaways."
         )
 
         user_prompt = f"Context:\n{context_str}\n\nUser Question: {query}\n\nPlease generate a thorough, grounded response with source citations:"
 
-        try:
-            response = self.genai_client.models.generate_content(
-                model=settings.GEMINI_MODEL,
-                contents=user_prompt,
-                config={"system_instruction": system_instruction},
-            )
-            answer = response.text or "No response generated."
-        except Exception as e:
-            logger.warning("gemini_generation_failed", error=str(e))
-            # Fallback deterministic answer synthesis if API key is not yet set
+        target_model = settings.RAG_CHAT_MODEL or settings.GEMINI_MODEL or "gemini-3.1-flash-lite"
+        candidate_models = [target_model, "gemini-3.1-flash-lite", "gemini-3.5-flash-lite"]
+        seen = set()
+        answer = None
+
+        for m in candidate_models:
+            if m in seen:
+                continue
+            seen.add(m)
+            try:
+                response = self.genai_client.models.generate_content(
+                    model=m,
+                    contents=user_prompt,
+                    config=types.GenerateContentConfig(
+                        system_instruction=system_instruction,
+                        temperature=0.2,
+                    ),
+                )
+                if response and response.text:
+                    answer = response.text
+                    break
+            except Exception as e:
+                logger.warning("gemini_generation_model_attempt_failed", model=m, error=str(e))
+                continue
+
+        if not answer:
             answer = (
-                f"### Synthetix Knowledge Synthesis\n\n"
+                f"### AskDoc Grounded Knowledge Summary\n\n"
                 f"Based on **{len(chunks)}** verified context blocks from `{chunks[0].doc_name}`:\n\n"
-                f"{chunks[0].text[:400]}...\n\n"
-                f"*(Note: Configure GEMINI_API_KEY in your environment to enable real-time Gemini LLM generative responses.)*"
+                f"{chunks[0].text[:400]}..."
             )
 
         step = AgentStep(

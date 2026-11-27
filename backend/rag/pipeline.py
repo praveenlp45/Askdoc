@@ -292,11 +292,16 @@ class RAGPipeline:
         Parses, chunks, embeds, and indexes a new document into both Qdrant and BM25,
         and saves it to SQLite persistent storage.
         """
-        # Check duplicate
-        for existing in self.documents.values():
+        # Check duplicate or overwrite failed doc
+        for existing in list(self.documents.values()):
             if existing.name == name and existing.type == doc_type:
-                logger.info("document_already_exists", name=name)
-                return existing
+                if existing.status == DocumentStatus.INDEXED and existing.chunk_count > 0:
+                    logger.info("document_already_exists_and_indexed", name=name, doc_id=existing.id)
+                    return existing
+                else:
+                    logger.info("removing_failed_or_empty_document_for_reingestion", name=name, doc_id=existing.id)
+                    self.delete_document(existing.id)
+                    break
 
         now = datetime.utcnow().isoformat()
         doc_id = f"doc-{uuid.uuid4().hex[:12]}"
@@ -335,7 +340,7 @@ class RAGPipeline:
                 doc.status = DocumentStatus.FAILED
                 doc.error_message = "No text could be extracted or chunked from document."
                 self._persist_doc_and_chunks(doc, [])
-                return doc
+                raise ValueError(doc.error_message)
 
             # 2. Embedding Generation (Real Gemini Embeddings - no mock fallback)
             texts = [c.text for c in chunks]
@@ -365,7 +370,7 @@ class RAGPipeline:
             doc.error_message = str(e)
             doc.updated_at = datetime.utcnow().isoformat()
             self._persist_doc_and_chunks(doc, [])
-            return doc
+            raise RuntimeError(f"Failed to process and index document '{name}': {e}") from e
 
     def delete_document(self, doc_id: str) -> bool:
         """Deletes a document from SQLite database, Qdrant vector store, and BM25 index."""

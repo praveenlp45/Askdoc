@@ -113,16 +113,27 @@ class QdrantStore:
                 ]
             )
 
-        search_result = self.client.search(
-            collection_name=self.collection_name,
-            query_vector=query_vector,
-            limit=top_k,
-            query_filter=query_filter,
-            with_payload=True,
-        )
+        hits = []
+        if hasattr(self.client, "query_points"):
+            response = self.client.query_points(
+                collection_name=self.collection_name,
+                query=query_vector,
+                limit=top_k,
+                query_filter=query_filter,
+                with_payload=True,
+            )
+            hits = response.points
+        elif hasattr(self.client, "search"):
+            hits = self.client.search(
+                collection_name=self.collection_name,
+                query_vector=query_vector,
+                limit=top_k,
+                query_filter=query_filter,
+                with_payload=True,
+            )
 
         chunks: List[DocumentChunk] = []
-        for hit in search_result:
+        for hit in hits:
             p = hit.payload or {}
             chunk = DocumentChunk(
                 chunk_id=p.get("chunk_id", str(hit.id)),
@@ -133,7 +144,7 @@ class QdrantStore:
                 page_number=p.get("page_number"),
                 section_title=p.get("section_title"),
                 token_count=p.get("token_count", 0),
-                score=float(hit.score),
+                score=float(hit.score) if hit.score is not None else 0.0,
                 metadata=p.get("metadata", {}),
             )
             chunks.append(chunk)

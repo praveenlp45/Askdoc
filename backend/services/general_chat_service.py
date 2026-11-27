@@ -36,10 +36,10 @@ class GeneralChatService:
 
     @property
     def client(self) -> Optional[genai.Client]:
-        if not self._client and settings.GEMINI_API_KEY:
+        if not self._client and settings.clean_gemini_api_key:
             self._client = genai.Client(
-                api_key=settings.GEMINI_API_KEY,
-                http_options={"headers": {"User-Agent": "synthetix-general-chat"}},
+                api_key=settings.clean_gemini_api_key,
+                http_options={"headers": {"User-Agent": "askdoc-general-chat"}},
             )
         return self._client
 
@@ -77,9 +77,8 @@ class GeneralChatService:
 
         candidate_models = [
             preferred_model,
-            "gemini-3.5-flash",
-            "gemini-flash-latest",
-            "gemini-3.8-flash",
+            "gemini-3.1-flash-lite",
+            "gemini-3.5-flash-lite",
         ]
 
         seen = set()

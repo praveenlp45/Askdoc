@@ -85,8 +85,12 @@ class QueryRouter:
                 logger.info("query_routed", mode=ChatMode.GENERAL.value, reason="general_cue_matched", pattern=pat)
                 return ChatMode.GENERAL
 
-        # Rule 6: Fallback Default
-        # For general queries with no document terms, prefer GENERAL to avoid unnecessary retrieval
+        # Rule 6: If user has uploaded documents, default to RAG retrieval
+        if has_documents:
+            logger.info("query_routed", mode=ChatMode.RAG.value, reason="documents_available_default_rag")
+            return ChatMode.RAG
+
+        # Rule 7: Fallback Default
         logger.info("query_routed", mode=ChatMode.GENERAL.value, reason="default_heuristic")
         return ChatMode.GENERAL
 

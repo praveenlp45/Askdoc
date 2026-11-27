@@ -16,8 +16,9 @@ class GeminiEmbeddingService:
     """
 
     def __init__(self, api_key: Optional[str] = None, model: Optional[str] = None):
-        self.api_key = api_key or settings.GEMINI_API_KEY
-        self.model = model or settings.GEMINI_EMBEDDING_MODEL
+        self.api_key = (api_key or settings.clean_gemini_api_key).strip("\"' \t\r\n") if (api_key or settings.clean_gemini_api_key) else ""
+        raw_model = (model or settings.GEMINI_EMBEDDING_MODEL).strip("\"' \t\r\n")
+        self.model = raw_model if raw_model else "gemini-embedding-001"
         self._client: Optional[genai.Client] = None
         if self.api_key:
             self._client = genai.Client(
@@ -28,7 +29,7 @@ class GeminiEmbeddingService:
     @property
     def client(self) -> genai.Client:
         if not self._client:
-            api_key = settings.GEMINI_API_KEY
+            api_key = self.api_key or settings.clean_gemini_api_key
             if not api_key:
                 raise ValueError("GEMINI_API_KEY is not configured. Please set GEMINI_API_KEY in your environment or Railway variables.")
             self._client = genai.Client(
@@ -64,11 +65,24 @@ class GeminiEmbeddingService:
                 except Exception:
                     pass
 
-                response = self.client.models.embed_content(
-                    model=self.model,
-                    contents=batch,
-                    config=embed_config,
-                )
+                try:
+                    response = self.client.models.embed_content(
+                        model=self.model,
+                        contents=batch,
+                        config=embed_config,
+                    )
+                except Exception as model_err:
+                    if self.model != "gemini-embedding-001" and any(err_hint in str(model_err).lower() for err_hint in ["404", "not found", "invalid"]):
+                        logger.warning("gemini_embedding_fallback_to_001", failed_model=self.model, error=str(model_err))
+                        self.model = "gemini-embedding-001"
+                        response = self.client.models.embed_content(
+                            model=self.model,
+                            contents=batch,
+                            config=embed_config,
+                        )
+                    else:
+                        raise model_err
+
                 if not response or not response.embeddings:
                     raise RuntimeError(f"Gemini API returned an empty embedding response for batch of size {len(batch)}.")
 

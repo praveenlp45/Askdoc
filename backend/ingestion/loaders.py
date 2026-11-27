@@ -24,22 +24,35 @@ class DocumentLoaders:
     def load_pdf(self, file_bytes: bytes, filename: str, doc_id: str) -> List[DocumentChunk]:
         """
         Extracts text from a PDF file page-by-page preserving page numbers.
+        Detects encrypted PDFs and scanned / non-selectable image PDFs.
         """
         all_chunks: List[DocumentChunk] = []
         try:
             import pypdf
             reader = pypdf.PdfReader(io.BytesIO(file_bytes))
+            if reader.is_encrypted:
+                try:
+                    reader.decrypt("")
+                except Exception:
+                    raise ValueError(f"PDF '{filename}' is encrypted or password-protected and cannot be processed.")
+
             total_pages = len(reader.pages)
             logger.info("loading_pdf", filename=filename, total_pages=total_pages)
 
+            if total_pages == 0:
+                raise ValueError(f"PDF '{filename}' has no pages.")
+
+            total_extracted_chars = 0
             for page_idx, page in enumerate(reader.pages):
                 page_num = page_idx + 1
                 page_text = page.extract_text() or ""
-                if not page_text.strip():
+                stripped_text = page_text.strip()
+                total_extracted_chars += len(stripped_text)
+                if not stripped_text:
                     continue
 
                 page_chunks = self.chunker.chunk_text(
-                    text=page_text,
+                    text=stripped_text,
                     doc_id=doc_id,
                     doc_name=filename,
                     doc_type=DocumentType.PDF,
@@ -47,6 +60,16 @@ class DocumentLoaders:
                     section_title=f"Page {page_num}",
                 )
                 all_chunks.extend(page_chunks)
+
+            # Check if this is a scanned/image-only PDF with no extractable text
+            if total_pages > 0 and total_extracted_chars < 20:
+                raise ValueError(
+                    f"PDF '{filename}' appears to be a scanned or image-only document with no selectable text. "
+                    "AskDoc requires a text-based PDF or an OCR-processed document."
+                )
+
+        except ValueError:
+            raise
         except Exception as e:
             logger.error("pdf_extraction_error", filename=filename, error=str(e))
             raise RuntimeError(f"Failed to process PDF {filename}: {e}")

@@ -27,6 +27,7 @@ async def upload_documents(files: List[UploadFile] = File(...)):
         raise HTTPException(status_code=400, detail="No files provided.")
 
     ingested_docs: List[Document] = []
+    errors: List[str] = []
     for file in files:
         filename = file.filename or "unknown"
         ext = filename.lower().split(".")[-1] if "." in filename else ""
@@ -45,12 +46,19 @@ async def upload_documents(files: List[UploadFile] = File(...)):
         content_bytes = await file.read()
 
         logger.info("uploading_document", filename=filename, size=len(content_bytes), type=doc_type.value)
-        doc = await rag_service.pipeline.ingest_document(
-            name=filename,
-            doc_type=doc_type,
-            content_bytes=content_bytes,
-        )
-        ingested_docs.append(doc)
+        try:
+            doc = await rag_service.pipeline.ingest_document(
+                name=filename,
+                doc_type=doc_type,
+                content_bytes=content_bytes,
+            )
+            ingested_docs.append(doc)
+        except Exception as e:
+            logger.error("document_upload_failed", filename=filename, error=str(e))
+            errors.append(f"{filename}: {str(e)}")
+
+    if not ingested_docs and errors:
+        raise HTTPException(status_code=400, detail="; ".join(errors))
 
     return ingested_docs
 
