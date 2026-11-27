@@ -1,0 +1,26 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+
+# Python environments
+venv/
+.venv/
+test_env/
+__pycache__/
+*.pyc
+
+# Local database & Vector storage
+conversations.db*
+qdrant_storage*
+
+# Cloudflare local & dev secrets
+.wrangler/
+.dev.vars
+
+# Unused nested folder
+AskDoc-Streamlit/

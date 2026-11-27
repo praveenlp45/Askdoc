@@ -1,0 +1,326 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    --font-body: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+
+    /* AskDoc Brand Color System */
+    --askdoc-primary: #0866F5;
+    --askdoc-navy: #101D35;
+    --askdoc-bg: #FFFFFF;
+    --askdoc-light-blue: #EAF2FF;
+    --askdoc-secondary: #52617A;
+  }
+
+  body {
+    font-family: var(--font-body);
+    background-color: #FFFFFF;
+    color: #101D35;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-display);
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+  }
+}
+
+@keyframes gentle-float {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-8px) rotate(-0.5deg);
+  }
+}
+
+@keyframes gentle-float-reverse {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(6px) rotate(0.5deg);
+  }
+}
+
+@keyframes subtle-glow {
+  0%, 100% {
+    opacity: 0.6;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.05);
+  }
+}
+
+.animate-float {
+  animation: gentle-float 5s ease-in-out infinite;
+}
+
+.animate-float-delayed {
+  animation: gentle-float-reverse 6s ease-in-out infinite;
+}
+
+.animate-subtle-glow {
+  animation: subtle-glow 4s ease-in-out infinite;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.glass-surface {
+  background: rgba(255, 255, 255, 0.85);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(226, 232, 240, 0.85);
+}
+
+.glass-card {
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(226, 232, 240, 0.8);
+  box-shadow: 0 4px 20px -2px rgba(37, 99, 235, 0.05), 0 2px 6px -1px rgba(15, 23, 42, 0.03);
+}
+
+.glass-card-hover {
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.glass-card-hover:hover {
+  box-shadow: 0 8px 28px -4px rgba(37, 99, 235, 0.1), 0 3px 10px -2px rgba(124, 58, 237, 0.06);
+  border-color: rgba(124, 58, 237, 0.35);
+}
+
+.ambient-gradient {
+  background: radial-gradient(circle at 10% 10%, rgba(37, 99, 235, 0.035) 0%, transparent 40%),
+              radial-gradient(circle at 90% 90%, rgba(124, 58, 237, 0.035) 0%, transparent 45%);
+}
+
+/* Custom minimal scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* AskDoc Clean & Professional Markdown Typography */
+.askdoc-markdown {
+  color: #101D35;
+  line-height: 1.68;
+  font-size: 0.925rem;
+}
+
+/* 1. HEADINGS - ALWAYS BOLD */
+.askdoc-markdown h1,
+.askdoc-markdown h2,
+.askdoc-markdown h3,
+.askdoc-markdown h4,
+.askdoc-markdown h5,
+.askdoc-markdown h6 {
+  font-weight: 700 !important;
+  color: #101D35 !important;
+  font-family: var(--font-display);
+  letter-spacing: -0.015em;
+  line-height: 1.35;
+}
+
+.askdoc-markdown h1 {
+  font-size: 1.25rem;
+  margin-top: 1.25rem;
+  margin-bottom: 0.6rem;
+  border-bottom: 1px solid #EAF2FF;
+  padding-bottom: 0.35rem;
+}
+
+.askdoc-markdown h2 {
+  font-size: 1.1rem;
+  margin-top: 1.1rem;
+  margin-bottom: 0.5rem;
+}
+
+.askdoc-markdown h3 {
+  font-size: 1rem;
+  margin-top: 0.9rem;
+  margin-bottom: 0.4rem;
+}
+
+.askdoc-markdown h4 {
+  font-size: 0.925rem;
+  margin-top: 0.75rem;
+  margin-bottom: 0.35rem;
+}
+
+/* 2. PARAGRAPHS & BOLD KEYWORDS */
+.askdoc-markdown p {
+  margin-bottom: 0.75rem;
+  color: #101D35;
+}
+
+.askdoc-markdown p:last-child {
+  margin-bottom: 0;
+}
+
+.askdoc-markdown strong,
+.askdoc-markdown b {
+  font-weight: 700 !important;
+  color: #101D35;
+}
+
+/* 3. LISTS (BULLETS & NUMBERED) */
+.askdoc-markdown ul {
+  list-style-type: disc !important;
+  padding-left: 1.4rem !important;
+  margin-top: 0.5rem !important;
+  margin-bottom: 0.85rem !important;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.askdoc-markdown ol {
+  list-style-type: decimal !important;
+  padding-left: 1.4rem !important;
+  margin-top: 0.5rem !important;
+  margin-bottom: 0.85rem !important;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.askdoc-markdown li {
+  line-height: 1.6;
+  color: #101D35;
+}
+
+.askdoc-markdown li::marker {
+  color: #0866F5;
+  font-weight: 700;
+}
+
+/* 4. TABLES - RESPONSIVE & PROFESSIONAL */
+.askdoc-markdown .table-container {
+  width: 100%;
+  overflow-x: auto;
+  margin-top: 1rem;
+  margin-bottom: 1rem;
+  border-radius: 0.75rem;
+  border: 1px solid #EAF2FF;
+  box-shadow: 0 1px 3px rgba(16, 29, 53, 0.04);
+}
+
+.askdoc-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 0.875rem;
+  background-color: #ffffff;
+}
+
+.askdoc-markdown thead {
+  background-color: #EAF2FF;
+  border-bottom: 2px solid #d3e4fe;
+}
+
+.askdoc-markdown th {
+  padding: 0.65rem 1rem;
+  font-weight: 700 !important;
+  color: #101D35;
+  border-right: 1px solid #EAF2FF;
+  white-space: nowrap;
+}
+
+.askdoc-markdown th:last-child {
+  border-right: none;
+}
+
+.askdoc-markdown td {
+  padding: 0.6rem 1rem;
+  color: #334155;
+  border-bottom: 1px solid #EAF2FF;
+  border-right: 1px solid #EAF2FF;
+}
+
+.askdoc-markdown td:last-child {
+  border-right: none;
+}
+
+.askdoc-markdown tr:last-child td {
+  border-bottom: none;
+}
+
+.askdoc-markdown tbody tr:nth-child(even) {
+  background-color: #fbfdff;
+}
+
+.askdoc-markdown tbody tr:hover {
+  background-color: #f1f7ff;
+}
+
+/* 5. CODE & BLOCKQUOTES */
+.askdoc-markdown code {
+  font-family: var(--font-mono);
+  background-color: #EAF2FF;
+  color: #0866F5;
+  font-size: 0.85em;
+  font-weight: 600;
+  padding: 0.15rem 0.4rem;
+  border-radius: 0.35rem;
+}
+
+.askdoc-markdown pre {
+  background-color: #101D35;
+  color: #f8fafc;
+  padding: 1rem;
+  border-radius: 0.75rem;
+  overflow-x: auto;
+  margin-top: 0.75rem;
+  margin-bottom: 0.75rem;
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  line-height: 1.6;
+}
+
+.askdoc-markdown pre code {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  font-size: inherit;
+  font-weight: normal;
+}
+
+.askdoc-markdown blockquote {
+  border-left: 4px solid #0866F5;
+  background-color: #f6faff;
+  padding: 0.6rem 1rem;
+  margin-top: 0.75rem;
+  margin-bottom: 0.75rem;
+  border-radius: 0 0.5rem 0.5rem 0;
+  color: #52617A;
+  font-style: italic;
+}
+
+.askdoc-markdown hr {
+  margin-top: 1.25rem;
+  margin-bottom: 1.25rem;
+  border: none;
+  border-top: 1px solid #EAF2FF;
+}

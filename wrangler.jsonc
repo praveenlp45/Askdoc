@@ -1,0 +1,37 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "askdoc-rag",
+	"main": "worker/index.ts",
+	"compatibility_date": "2026-11-27",
+	"compatibility_flags": [
+		"nodejs_compat"
+	],
+	"assets": {
+		"directory": "./dist",
+		"binding": "ASSETS",
+		"html_handling": "auto-trailing-slash",
+		"not_found_handling": "single-page-application"
+	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "askdoc-db",
+			"database_id": "527016e2-0c67-413e-942f-341b1d1ac80e"
+		}
+	],
+	"r2_buckets": [
+		{
+			"binding": "BUCKET",
+			"bucket_name": "askdoc-documents"
+		}
+	],
+	"vectorize": [
+		{
+			"binding": "VECTORIZE",
+			"index_name": "askdoc-index"
+		}
+	],
+	"vars": {
+		"ENVIRONMENT": "production"
+	}
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Synthetix Intelligence — Agentic RAG Platform",
+  "description": "Enterprise Agentic Retrieval-Augmented Generation (RAG) platform with multi-source ingestion (PDF, DOCX, TXT, Web, GitHub), hybrid dense + sparse retrieval, LangGraph agent orchestration, and citation streaming.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
