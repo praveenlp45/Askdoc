@@ -1,6 +1,7 @@
 import asyncio
 import json
 import time
+import uuid
 from typing import Any, AsyncGenerator, Dict, List, Optional
 from backend.agents.workflow import AgenticRAGWorkflow
 from backend.rag.pipeline import RAGPipeline
@@ -47,11 +48,13 @@ class RAGChatService:
         self,
         request: ChatRequest,
         is_hybrid_reasoning: bool = False,
+        request_id: Optional[str] = None,
     ) -> ChatResponse:
         """
         Executes full agentic RAG workflow with citations and anti-hallucination checks.
         """
         start_time = time.perf_counter()
+        req_id = request_id or f"req-{uuid.uuid4().hex[:8]}"
 
         if not self._initialized:
             step = AgentStep(
@@ -77,6 +80,7 @@ class RAGChatService:
             "alpha": request.alpha if request.alpha is not None else settings.HYBRID_ALPHA,
             "filter_doc_ids": request.filter_doc_ids,
             "hybrid_reasoning": is_hybrid_reasoning,
+            "request_id": req_id,
         }
 
         try:
@@ -99,7 +103,7 @@ class RAGChatService:
                 latency_ms=latency_ms,
             )
         except Exception as e:
-            logger.error("rag_workflow_execution_failed", error=str(e))
+            logger.error("rag_workflow_execution_failed", request_id=req_id, error=str(e))
             latency_ms = round((time.perf_counter() - start_time) * 1000, 2)
             step = AgentStep(
                 node=AgentNodeName.ANSWER_GENERATOR,
@@ -121,28 +125,38 @@ class RAGChatService:
         self,
         request: ChatRequest,
         is_hybrid_reasoning: bool = False,
+        request_id: Optional[str] = None,
     ) -> AsyncGenerator[str, None]:
         """Streams RAG agent steps, citations, and answer chunks via SSE."""
-        chat_resp = await self.chat(request, is_hybrid_reasoning=is_hybrid_reasoning)
+        try:
+            chat_resp = await self.chat(
+                request,
+                is_hybrid_reasoning=is_hybrid_reasoning,
+                request_id=request_id,
+            )
 
-        # Stream node execution telemetry events
-        for step in chat_resp.agent_steps:
-            yield f"event: node_step\ndata: {step.model_dump_json()}\n\n"
-            await asyncio.sleep(0.03)
+            # Stream node execution telemetry events
+            for step in chat_resp.agent_steps:
+                yield f"event: node_step\ndata: {step.model_dump_json()}\n\n"
+                await asyncio.sleep(0.01)
 
-        # Stream citations event
-        citations_json = json.dumps([c.model_dump(mode="json") for c in chat_resp.citations])
-        yield f"event: citations\ndata: {citations_json}\n\n"
+            # Stream citations event
+            citations_json = json.dumps([c.model_dump(mode="json") for c in chat_resp.citations])
+            yield f"event: citations\ndata: {citations_json}\n\n"
 
-        # Stream answer chunks
-        answer_words = chat_resp.answer.split(" ")
-        for i in range(0, len(answer_words), 3):
-            chunk = " ".join(answer_words[i : i + 3]) + " "
-            yield f"event: token\ndata: {json.dumps({'text': chunk})}\n\n"
-            await asyncio.sleep(0.015)
+            # Stream answer chunks
+            answer_words = chat_resp.answer.split(" ")
+            for i in range(0, len(answer_words), 3):
+                chunk = " ".join(answer_words[i : i + 3]) + " "
+                yield f"event: token\ndata: {json.dumps({'text': chunk})}\n\n"
+                await asyncio.sleep(0.008)
 
-        # Stream completion event
-        yield f"event: done\ndata: {json.dumps({'latency_ms': chat_resp.latency_ms, 'retries': chat_resp.retries_used})}\n\n"
+            # Stream completion event
+            yield f"event: done\ndata: {json.dumps({'latency_ms': chat_resp.latency_ms, 'retries': chat_resp.retries_used})}\n\n"
+
+        except Exception as e:
+            logger.error("rag_chat_stream_failed", request_id=request_id, error=str(e))
+            yield f"event: error\ndata: {json.dumps({'error': str(e)})}\n\n"
 
 
 rag_chat_service = RAGChatService()

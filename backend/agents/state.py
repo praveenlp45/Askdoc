@@ -26,3 +26,4 @@ class AgentState(TypedDict):
     top_k: int
     alpha: float
     filter_doc_ids: Optional[List[str]]
+    request_id: Optional[str]

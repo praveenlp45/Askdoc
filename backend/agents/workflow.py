@@ -96,28 +96,47 @@ class AgenticRAGWorkflow:
     async def query_analyzer_node(self, state: AgentState) -> Dict[str, Any]:
         start = time.perf_counter()
         query = state["query"]
-        logger.info("node_query_analyzer_start", query=query)
+        req_id = state.get("request_id") or "req-unknown"
+        filter_doc_ids = state.get("filter_doc_ids")
 
-        # Classify intent, identify entities and query complexity
+        logger.info(
+            "document_id_received",
+            request_id=req_id,
+            filter_doc_ids=filter_doc_ids,
+            query=query,
+        )
+
+        query_lower = query.lower()
+        is_summary = any(
+            kw in query_lower
+            for kw in [
+                "summarize", "summary", "key takeaways", "main conclusions",
+                "takeaways", "conclusions", "overview", "synopsis", "outline",
+                "highlights", "brief", "what is this document about", "explain this pdf",
+            ]
+        )
+
         terms = [w for w in query.split() if len(w) > 3]
-        intent = "informational"
-        if any(w in query.lower() for w in ["how to", "steps", "guide", "implement"]):
-            intent = "procedural"
-        elif any(w in query.lower() for w in ["compare", "difference", "vs"]):
-            intent = "comparative"
-        elif any(w in query.lower() for w in ["why", "reason", "cause"]):
-            intent = "causal"
+        intent = "summary" if is_summary else "informational"
+        if not is_summary:
+            if any(w in query_lower for w in ["how to", "steps", "guide", "implement"]):
+                intent = "procedural"
+            elif any(w in query_lower for w in ["compare", "difference", "vs"]):
+                intent = "comparative"
+            elif any(w in query_lower for w in ["why", "reason", "cause"]):
+                intent = "causal"
 
         analysis = {
             "intent": intent,
+            "is_summary": is_summary,
             "key_entities": terms[:5],
-            "estimated_complexity": "high" if len(terms) > 6 else "moderate",
+            "estimated_complexity": "high" if is_summary or len(terms) > 6 else "moderate",
         }
 
         step = AgentStep(
             node=AgentNodeName.QUERY_ANALYZER,
             status="completed",
-            summary=f"Classified intent as '{intent}' with {len(terms)} key terms",
+            summary=f"Classified intent as '{intent}' ({'document summarization' if is_summary else 'targeted retrieval'})",
             duration_ms=round((time.perf_counter() - start) * 1000, 2),
             details=analysis,
         )
@@ -135,7 +154,6 @@ class AgenticRAGWorkflow:
 
         rewritten = query
         if retry_count > 0:
-            # Query expansion upon retry: widen search terms
             analysis = state.get("query_analysis", {})
             entities = " ".join(analysis.get("key_entities", []))
             rewritten = f"{query} overview architecture details {entities}".strip()
@@ -159,37 +177,88 @@ class AgenticRAGWorkflow:
     async def retriever_node(self, state: AgentState) -> Dict[str, Any]:
         start = time.perf_counter()
         query = state["rewritten_query"]
-        top_k = state.get("top_k") or settings.DEFAULT_TOP_K or 5
+        req_id = state.get("request_id") or "req-unknown"
+        analysis = state.get("query_analysis") or {}
+        is_summary = analysis.get("is_summary", False)
+
+        base_top_k = state.get("top_k") or settings.DEFAULT_TOP_K or 5
+        effective_top_k = max(base_top_k, 14) if is_summary else base_top_k
         filter_doc_ids = state.get("filter_doc_ids")
+
+        logger.info(
+            "retrieval_started",
+            request_id=req_id,
+            query=query,
+            is_summary=is_summary,
+            top_k=effective_top_k,
+            filter_doc_ids=filter_doc_ids,
+        )
 
         # 1. Dense Vector Search via Qdrant
         try:
             query_vector = await self.embedding_service.get_embedding(query)
             dense_docs = self.qdrant_store.search(
                 query_vector=query_vector,
-                top_k=top_k,
+                top_k=effective_top_k,
                 filter_doc_ids=filter_doc_ids,
             )
         except Exception as e:
-            logger.warning("dense_search_error", error=str(e))
+            logger.warning("dense_search_error", request_id=req_id, error=str(e))
             dense_docs = []
 
         # 2. Sparse Lexical Search via BM25
         try:
             sparse_docs = self.bm25_index.search(
                 query=query,
-                top_k=top_k,
+                top_k=effective_top_k,
                 filter_doc_ids=filter_doc_ids,
             )
         except Exception as e:
-            logger.warning("sparse_search_error", error=str(e))
+            logger.warning("sparse_search_error", request_id=req_id, error=str(e))
             sparse_docs = []
+
+        # 3. Document-Wide Sampling for Summaries
+        if is_summary and filter_doc_ids:
+            try:
+                target_doc_id = filter_doc_ids[0]
+                doc_chunks = [c for c in self.bm25_index.chunks if c.doc_id == target_doc_id]
+                if doc_chunks:
+                    # Sort chunks by page number
+                    doc_chunks.sort(key=lambda c: (c.page_number or 0, c.chunk_id))
+                    if len(doc_chunks) <= 12:
+                        sampled = doc_chunks
+                    else:
+                        step_size = max(1, len(doc_chunks) // 10)
+                        indices = set(range(0, len(doc_chunks), step_size))
+                        indices.add(0)
+                        indices.add(len(doc_chunks) - 1)
+                        if len(doc_chunks) > 1:
+                            indices.add(1)
+                            indices.add(len(doc_chunks) - 2)
+                        sampled = [doc_chunks[i] for i in sorted(indices)]
+
+                    existing_cids = {c.chunk_id for c in sparse_docs}
+                    for sc in sampled:
+                        if sc.chunk_id not in existing_cids:
+                            sparse_docs.append(sc)
+                            existing_cids.add(sc.chunk_id)
+            except Exception as e:
+                logger.warning("summary_sampling_failed", request_id=req_id, error=str(e))
+
+        duration_ms = round((time.perf_counter() - start) * 1000, 2)
+        logger.info(
+            "retrieval_completed",
+            request_id=req_id,
+            dense_count=len(dense_docs),
+            sparse_count=len(sparse_docs),
+            duration_ms=duration_ms,
+        )
 
         step = AgentStep(
             node=AgentNodeName.RETRIEVER,
             status="completed",
             summary=f"Retrieved {len(dense_docs)} dense vector matches and {len(sparse_docs)} sparse BM25 matches",
-            duration_ms=round((time.perf_counter() - start) * 1000, 2),
+            duration_ms=duration_ms,
             details={"dense_count": len(dense_docs), "sparse_count": len(sparse_docs)},
         )
         return {
@@ -201,6 +270,7 @@ class AgenticRAGWorkflow:
     # --- Node 4: Hybrid Search ---
     async def hybrid_search_node(self, state: AgentState) -> Dict[str, Any]:
         start = time.perf_counter()
+        req_id = state.get("request_id") or "req-unknown"
         dense = state.get("dense_results") or []
         sparse = state.get("sparse_results") or []
         alpha = state.get("alpha") if state.get("alpha") is not None else settings.HYBRID_ALPHA
@@ -211,6 +281,13 @@ class AgenticRAGWorkflow:
             sparse_results=sparse,
             alpha=alpha,
             top_k=top_k * 2,  # Keep larger pool for reranker
+        )
+
+        logger.info(
+            "retrieved_chunk_count",
+            request_id=req_id,
+            total_candidate_chunks=len(fused),
+            alpha=alpha,
         )
 
         step = AgentStep(
@@ -255,12 +332,17 @@ class AgenticRAGWorkflow:
         reranked = state.get("reranked_chunks", [])
         retry_count = state.get("retry_count", 0)
         max_retries = state.get("max_retries", 2)
+        analysis = state.get("query_analysis") or {}
+        is_summary = analysis.get("is_summary", False)
 
         # Validation logic: Check if we have chunks and minimum similarity threshold
         is_sufficient = False
         reason = ""
 
-        if not reranked:
+        if is_summary and reranked:
+            is_sufficient = True
+            reason = f"Document-wide summary context prepared with {len(reranked)} chunks."
+        elif not reranked:
             is_sufficient = False
             reason = "No relevant document chunks retrieved matching query criteria."
         else:
@@ -306,6 +388,9 @@ class AgenticRAGWorkflow:
         query = state["query"]
         chunks = state.get("reranked_chunks", [])
         is_sufficient = state.get("is_context_sufficient", True)
+        req_id = state.get("request_id") or "req-unknown"
+        analysis = state.get("query_analysis") or {}
+        is_summary = analysis.get("is_summary", False)
 
         citations: List[Citation] = []
         for c in chunks:
@@ -351,16 +436,43 @@ class AgenticRAGWorkflow:
             context_blocks.append(f"{source_tag}\n{c.text}\n")
 
         context_str = "\n".join(context_blocks)
-        system_instruction = (
-            "You are AskDoc AI, an expert document intelligence and RAG assistant.\n"
-            "Your task is to provide accurate, comprehensive, and factual answers strictly based on the provided document context.\n\n"
-            "Guidelines:\n"
-            "1. Ground every factual assertion directly in the provided Source snippets.\n"
-            "2. Cite sources in your text using [Source X] format (e.g., [Source 1, Page 2]).\n"
-            "3. If the question cannot be answered from the provided context, state clearly: 'This information is not found in the uploaded document(s).' Do NOT invent facts or external citations.\n"
-            "4. Structure answers with clean, bold headings, readable paragraphs, bullet points, and tables where appropriate.\n"
-            "5. Bold important technical terms, numbers, and key takeaways."
+        logger.info(
+            "context_prepared",
+            request_id=req_id,
+            chunk_count=len(chunks),
+            context_char_length=len(context_str),
+            is_summary=is_summary,
         )
+
+        if is_summary:
+            system_instruction = (
+                "You are AskDoc AI, an expert document intelligence and executive summarization assistant.\n"
+                "Your task is to produce a thorough, structured, executive-level summary of the uploaded document strictly based on the provided context.\n\n"
+                "Structure your response with these bold sections:\n"
+                "### **Executive Summary**\n"
+                "High-level synopsis of the document, author/institution, and primary objective.\n\n"
+                "### **Key Takeaways & Core Concepts**\n"
+                "Detailed bullet points highlighting the most important topics, methodologies, architecture, or findings.\n\n"
+                "### **Technical / Implementation Highlights**\n"
+                "Key technologies, database tables/schemas, tools, formulas, or metrics mentioned.\n\n"
+                "### **Main Conclusions & Future Scope**\n"
+                "The primary outcomes achieved and future directions.\n\n"
+                "Strict Guidelines:\n"
+                "1. Ground every statement strictly in the provided sources and cite them using [Source X, Page Y] format.\n"
+                "2. Bold key technical terms, project names, and metrics for readability.\n"
+                "3. Ensure the summary is comprehensive, informative, and captures information across the entire document."
+            )
+        else:
+            system_instruction = (
+                "You are AskDoc AI, an expert document intelligence and RAG assistant.\n"
+                "Your task is to provide accurate, comprehensive, and factual answers strictly based on the provided document context.\n\n"
+                "Guidelines:\n"
+                "1. Ground every factual assertion directly in the provided Source snippets.\n"
+                "2. Cite sources in your text using [Source X, Page Y] format (e.g., [Source 1, Page 2]).\n"
+                "3. If the question cannot be answered from the provided context, state clearly: 'This information is not found in the uploaded document(s).' Do NOT invent facts or external citations.\n"
+                "4. Structure answers with clean, bold headings, readable paragraphs, bullet points, and tables where appropriate.\n"
+                "5. Bold important technical terms, numbers, and key takeaways."
+            )
 
         user_prompt = f"Context:\n{context_str}\n\nUser Question: {query}\n\nPlease generate a thorough, grounded response with source citations:"
 
@@ -368,6 +480,8 @@ class AgenticRAGWorkflow:
         candidate_models = [target_model, "gemini-3.1-flash-lite", "gemini-3.5-flash-lite"]
         seen = set()
         answer = None
+
+        logger.info("llm_request_started", request_id=req_id, model=target_model, is_summary=is_summary)
 
         for m in candidate_models:
             if m in seen:
@@ -384,9 +498,16 @@ class AgenticRAGWorkflow:
                 )
                 if response and response.text:
                     answer = response.text
+                    logger.info(
+                        "llm_completed",
+                        request_id=req_id,
+                        model=m,
+                        answer_length=len(answer),
+                        duration_ms=round((time.perf_counter() - start) * 1000, 2),
+                    )
                     break
             except Exception as e:
-                logger.warning("gemini_generation_model_attempt_failed", model=m, error=str(e))
+                logger.warning("gemini_generation_model_attempt_failed", request_id=req_id, model=m, error=str(e))
                 continue
 
         if not answer:
@@ -460,5 +581,6 @@ class AgenticRAGWorkflow:
             "top_k": initial_state.get("top_k", settings.DEFAULT_TOP_K),
             "alpha": initial_state.get("alpha", settings.HYBRID_ALPHA),
             "filter_doc_ids": initial_state.get("filter_doc_ids"),
+            "request_id": initial_state.get("request_id"),
         }
         return await self.graph.ainvoke(full_initial)

@@ -41,10 +41,11 @@ class ChatManager:
             pass
         return []
 
-    async def chat(self, request: ChatRequest) -> ChatResponse:
+    async def chat(self, request: ChatRequest, request_id: Optional[str] = None) -> ChatResponse:
         """
         Executes unified chat request according to mode and persists conversation history.
         """
+        req_id = request_id or f"req-{uuid.uuid4().hex[:8]}"
         conv_id = request.conversation_id or f"conv-{uuid.uuid4().hex[:12]}"
 
         # Retrieve prior conversation history if not supplied in request
@@ -74,6 +75,7 @@ class ChatManager:
 
         logger.info(
             "executing_chat",
+            request_id=req_id,
             requested_mode=request.mode.value,
             resolved_mode=resolved_mode.value,
             conv_id=conv_id,
@@ -90,11 +92,13 @@ class ChatManager:
             response = await self.rag_service.chat(
                 request=request,
                 is_hybrid_reasoning=True,
+                request_id=req_id,
             )
         else:  # RAG
             response = await self.rag_service.chat(
                 request=request,
                 is_hybrid_reasoning=False,
+                request_id=req_id,
             )
 
         response.conversation_id = conv_id
@@ -121,10 +125,11 @@ class ChatManager:
 
         return response
 
-    async def chat_stream(self, request: ChatRequest) -> AsyncGenerator[str, None]:
+    async def chat_stream(self, request: ChatRequest, request_id: Optional[str] = None) -> AsyncGenerator[str, None]:
         """
         Streams events and answer tokens over Server-Sent Events (SSE).
         """
+        req_id = request_id or f"req-{uuid.uuid4().hex[:8]}"
         conv_id = request.conversation_id or f"conv-{uuid.uuid4().hex[:12]}"
         doc_titles = self._get_document_titles()
         has_documents = len(doc_titles) > 0
@@ -137,8 +142,8 @@ class ChatManager:
                 document_titles=doc_titles,
             )
 
-        # First event: inform client of resolved mode and conversation_id
-        yield f"event: mode\ndata: {json.dumps({'mode': resolved_mode.value, 'conversation_id': conv_id})}\n\n"
+        # First event: inform client of resolved mode, conversation_id, and request_id
+        yield f"event: mode\ndata: {json.dumps({'mode': resolved_mode.value, 'conversation_id': conv_id, 'request_id': req_id})}\n\n"
 
         if resolved_mode == ChatMode.GENERAL:
             generator = self.general_service.chat_stream(
@@ -149,11 +154,13 @@ class ChatManager:
             generator = self.rag_service.chat_stream(
                 request=request,
                 is_hybrid_reasoning=True,
+                request_id=req_id,
             )
         else:
             generator = self.rag_service.chat_stream(
                 request=request,
                 is_hybrid_reasoning=False,
+                request_id=req_id,
             )
 
         accumulated_answer = ""

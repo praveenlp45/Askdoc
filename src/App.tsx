@@ -171,22 +171,26 @@ export default function App() {
     const selectedDoc = activeDoc || (documents.length > 0 ? documents[documents.length - 1] : null);
     const filterDocIds = selectedDoc ? [selectedDoc.id] : undefined;
 
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 50000);
+
     try {
       const response = await fetch('/api/chat/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           query,
           mode: 'rag',
           conversation_id: convId,
           filter_doc_ids: filterDocIds,
-          top_k: 5,
+          top_k: 10,
           alpha: 0.5,
         }),
       });
 
       if (!response.ok || !response.body) {
-        throw new Error('Streaming connection failed.');
+        throw new Error(`Streaming request failed with status: ${response.status}`);
       }
 
       const reader = response.body.getReader();
@@ -200,48 +204,71 @@ export default function App() {
         if (done) break;
 
         buffer += decoder.decode(value, { stream: true });
-        const blocks = buffer.split('\n\n');
+        // Normalize CRLF to LF
+        const normalized = buffer.replace(/\r\n/g, '\n');
+        const blocks = normalized.split('\n\n');
         buffer = blocks.pop() || '';
 
         for (const block of blocks) {
-          const eventMatch = block.match(/event:\s*([^\n]+)/);
-          const dataMatch = block.match(/data:\s*([^\n]+)/);
+          if (!block.trim()) continue;
 
-          if (eventMatch && dataMatch) {
-            const eventType = eventMatch[1].trim();
-            const rawData = dataMatch[1].trim();
+          let eventType = 'message';
+          const dataLines: string[] = [];
 
-            try {
-              const parsed = JSON.parse(rawData);
-
-              if (eventType === 'citations') {
-                accumulatedCitations = parsed;
-                setMessages((prev) =>
-                  prev.map((m) =>
-                    m.id === assistantMsgId ? { ...m, citations: accumulatedCitations } : m
-                  )
-                );
-              } else if (eventType === 'token') {
-                accumulatedText += parsed.text;
-                setMessages((prev) =>
-                  prev.map((m) =>
-                    m.id === assistantMsgId ? { ...m, content: accumulatedText } : m
-                  )
-                );
-              } else if (eventType === 'done') {
-                setMessages((prev) =>
-                  prev.map((m) => (m.id === assistantMsgId ? { ...m, isStreaming: false } : m))
-                );
-              } else if (eventType === 'error') {
-                throw new Error(parsed.error || 'Stream error');
-              }
-            } catch (pErr: any) {
-              if (eventType === 'error') throw pErr;
+          for (const line of block.split('\n')) {
+            const trimmed = line.trim();
+            if (trimmed.startsWith('event:')) {
+              eventType = trimmed.slice(6).trim();
+            } else if (trimmed.startsWith('data:')) {
+              dataLines.push(trimmed.slice(5).trim());
             }
+          }
+
+          if (dataLines.length === 0) continue;
+          const rawData = dataLines.join('\n');
+
+          try {
+            const parsed = JSON.parse(rawData);
+
+            if (eventType === 'citations') {
+              accumulatedCitations = Array.isArray(parsed) ? parsed : [];
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantMsgId ? { ...m, citations: accumulatedCitations } : m
+                )
+              );
+            } else if (eventType === 'token') {
+              const textChunk = typeof parsed === 'string' ? parsed : (parsed.text || '');
+              accumulatedText += textChunk;
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantMsgId ? { ...m, content: accumulatedText } : m
+                )
+              );
+            } else if (eventType === 'done') {
+              setMessages((prev) =>
+                prev.map((m) => (m.id === assistantMsgId ? { ...m, isStreaming: false } : m))
+              );
+            } else if (eventType === 'error') {
+              throw new Error(parsed.error || 'Stream error from server');
+            }
+          } catch (pErr: any) {
+            if (eventType === 'error') throw pErr;
           }
         }
       }
+
+      if (!accumulatedText.trim()) {
+        throw new Error('Stream ended without returning text content.');
+      } else {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantMsgId ? { ...m, isStreaming: false } : m
+          )
+        );
+      }
     } catch (err: any) {
+      console.warn('Streaming error, falling back to synchronous /api/chat:', err);
       // Fallback to standard POST /api/chat
       try {
         const fallbackResp = await fetch('/api/chat', {
@@ -252,7 +279,7 @@ export default function App() {
             mode: 'rag',
             conversation_id: convId,
             filter_doc_ids: filterDocIds,
-            top_k: 5,
+            top_k: 12,
             alpha: 0.5,
           }),
         });
@@ -264,7 +291,7 @@ export default function App() {
               m.id === assistantMsgId
                 ? {
                     ...m,
-                    content: data.answer || "I couldn't find this information in your uploaded PDF.",
+                    content: data.answer || "I was unable to find relevant information in your uploaded document.",
                     citations: data.citations || [],
                     isStreaming: false,
                   }
@@ -277,7 +304,7 @@ export default function App() {
               m.id === assistantMsgId
                 ? {
                     ...m,
-                    content: "I couldn't find this information in your uploaded PDF.",
+                    content: "Unable to process this request. Please try asking again.",
                     isStreaming: false,
                   }
                 : m
@@ -290,7 +317,7 @@ export default function App() {
             m.id === assistantMsgId
               ? {
                   ...m,
-                  content: "I couldn't find this information in your uploaded PDF.",
+                  content: "Connection error. Please check your network and try again.",
                   isStreaming: false,
                 }
               : m
@@ -298,7 +325,20 @@ export default function App() {
         );
       }
     } finally {
+      clearTimeout(timeoutId);
       setIsStreaming(false);
+      // Ensure the assistant message loading state is permanently reset
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantMsgId
+            ? {
+                ...m,
+                content: m.content || "Unable to complete request. Please try asking again.",
+                isStreaming: false,
+              }
+            : m
+        )
+      );
     }
   };
 

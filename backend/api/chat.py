@@ -1,6 +1,8 @@
+import time
+import uuid
 from typing import List, Optional
 from fastapi import APIRouter, HTTPException
-from sse_starlette.sse import EventSourceResponse
+from fastapi.responses import StreamingResponse
 from backend.schemas.chat import (
     ChatMode,
     ChatRequest,
@@ -29,9 +31,30 @@ async def chat(request: ChatRequest):
     if not request.query.strip():
         raise HTTPException(status_code=400, detail="Query cannot be empty.")
 
-    logger.info("incoming_chat_query", query=request.query, mode=request.mode.value)
-    response = await chat_manager.chat(request)
-    return response
+    request_id = f"req-{uuid.uuid4().hex[:8]}"
+    start_time = time.perf_counter()
+    logger.info(
+        "chat_request_received",
+        request_id=request_id,
+        query=request.query,
+        mode=request.mode.value,
+        filter_doc_ids=request.filter_doc_ids,
+    )
+    try:
+        response = await chat_manager.chat(request, request_id=request_id)
+        duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
+        logger.info(
+            "response_sent",
+            request_id=request_id,
+            duration_ms=duration_ms,
+            citations_count=len(response.citations),
+            answer_length=len(response.answer),
+        )
+        return response
+    except Exception as e:
+        duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
+        logger.error("chat_request_failed", request_id=request_id, error=str(e), duration_ms=duration_ms)
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @router.post("/chat/stream")
@@ -44,9 +67,25 @@ async def chat_stream(request: ChatRequest):
     if not request.query.strip():
         raise HTTPException(status_code=400, detail="Query cannot be empty.")
 
-    logger.info("incoming_stream_chat_query", query=request.query, mode=request.mode.value)
-    generator = chat_manager.chat_stream(request)
-    return EventSourceResponse(generator)
+    request_id = f"req-{uuid.uuid4().hex[:8]}"
+    logger.info(
+        "chat_request_received",
+        request_id=request_id,
+        query=request.query,
+        mode=request.mode.value,
+        is_stream=True,
+        filter_doc_ids=request.filter_doc_ids,
+    )
+    generator = chat_manager.chat_stream(request, request_id=request_id)
+    return StreamingResponse(
+        generator,
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 # -------------------------------------------------------------

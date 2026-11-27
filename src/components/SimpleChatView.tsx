@@ -282,7 +282,7 @@ export const SimpleChatView: React.FC<SimpleChatViewProps> = ({
                         </div>
                       ) : msg.content ? (
                         <MarkdownRenderer content={msg.content} />
-                      ) : (
+                      ) : (msg.isStreaming !== false && isStreaming) ? (
                         /* Typing / Generating Indicator */
                         <div className="flex items-center gap-3 text-[#52617A] py-1.5">
                           <div className="flex items-center gap-1.5">
@@ -293,6 +293,10 @@ export const SimpleChatView: React.FC<SimpleChatViewProps> = ({
                           <span className="text-xs sm:text-sm font-medium text-[#0866F5]">
                             Retrieving context from {docName} & generating verified answer...
                           </span>
+                        </div>
+                      ) : (
+                        <div className="text-sm text-[#52617A] italic py-1">
+                          No answer could be retrieved. Please try asking again.
                         </div>
                       )}
                     </div>
